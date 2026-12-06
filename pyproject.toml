@@ -1,0 +1,10 @@
+[project]
+name = "vida-rpg"
+version = "0.1.0"
+description = "Tus stats de vida como un videojuego"
+requires-python = ">=3.10"
+dependencies = ["flet>=1.0"]
+
+[tool.flet]
+org = "dev.vidarpg"
+product = "Vida RPG"
