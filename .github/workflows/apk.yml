@@ -1,7 +1,6 @@
 name: Build APK
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 permissions:
@@ -24,3 +23,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: build/apk/*.apk
+          generate_release_notes: true

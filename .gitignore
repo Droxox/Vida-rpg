@@ -1,0 +1,5 @@
+build/
+.venv/
+__pycache__/
+*.apk
+datos_vida_rpg.json
