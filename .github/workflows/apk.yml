@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+env:
+  KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+  KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -14,7 +17,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "flet[all]>=1.0"
-      - run: flet build apk --yes
+      - name: Firma fija (si configuraste los secrets)
+        if: env.KS_B64 != ''
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          echo "FLET_ANDROID_SIGNING_KEY_STORE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          echo "FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+      - run: flet build apk --yes --build-number ${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: vida-rpg-apk
