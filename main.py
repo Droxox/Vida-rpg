@@ -101,7 +101,11 @@ def nuevo():
                              "fuente_diaria": ""},
             "nivel_global": {"xp": 0, "nivel": 1},
             "descripciones_diarias": {"fecha": "", "area": {}},
-            "semilla_rotacion": {}}
+            "semilla_rotacion": {},
+            "ia": {"proveedor": "NVIDIA NIM", "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
+                   "modelo": "nvidia/llama-3.1-nemotron-70b-instruct", "api_key": "",
+                   "temperatura": 0.7, "historial": [], "pendientes": []},
+            "planes": {}}
 
 
 def migrar(d):
@@ -115,6 +119,9 @@ def migrar(d):
     n["nivel_global"].update(d.get("nivel_global", {}))
     n["descripciones_diarias"] = d.get("descripciones_diarias", n["descripciones_diarias"])
     n["semilla_rotacion"] = d.get("semilla_rotacion", {})
+    n["ia"] = d.get("ia", n["ia"])
+    n["ia"] = {**nuevo()["ia"], **n["ia"]}
+    n["planes"] = d.get("planes", {})
     n["log"] = [{"id": nid(), "fecha": e["fecha"], "hora": "", "area": e.get("stat", e.get("area", "")),
                  "texto": e["texto"], "calidad": e["calidad"], "xp": e["xp"], "mid": "", "tipo": "tarea"}
                 for e in d.get("log", [])]
@@ -133,6 +140,10 @@ def cargar():
             n["ajustes_app"] = {**nuevo()["ajustes_app"], **n.get("ajustes_app", {})}
             n.setdefault("nivel_global", nuevo()["nivel_global"])
             n.setdefault("descripciones_diarias", nuevo()["descripciones_diarias"])
+            n.setdefault("semilla_rotacion", {})
+            n.setdefault("ia", nuevo()["ia"])
+            n["ia"] = {**nuevo()["ia"], **n.get("ia", {})}
+            n.setdefault("planes", {})
         return n
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, AttributeError):
         return nuevo()
@@ -236,6 +247,88 @@ def enviar_notificacion(titulo, mensaje):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def llamar_ia(mensaje):
+    cfg = D.get("ia", {})
+    api_key = cfg.get("api_key", "").strip()
+    endpoint = cfg.get("endpoint", "").strip()
+    if not api_key:
+        return {"respuesta": "Falta la API key. Configúrala en Ajustes > Asistente IA.", "acciones": []}
+
+    snapshot = {"stats": D["stats"], "actividades": D["actividades"],
+                "contexto": D["contexto"], "despensa": D["despensa"],
+                "log_reciente": D["log"][-30:], "nivel_global": nivel_global()}
+    system = ('Responde solo con JSON válido: {"respuesta":"texto","acciones":[]} '
+              'Acciones permitidas: agregar_mision, actualizar_contexto, agregar_area y plan_dia. '
+              'Ejemplo agregar_mision: {"tipo":"agregar_mision","area":"Ejercicio",'
+              '"titulo":"Camina 20 minutos","xp":20,"dias":"LMXJVSD","hora":"18:00"}.')
+    payload = {"model": cfg.get("modelo", "nvidia/llama-3.1-nemotron-70b-instruct"),
+               "temperature": float(cfg.get("temperatura", 0.7)),
+               "messages": [{"role": "system", "content": system},
+                            {"role": "user", "content": json.dumps({"estado": snapshot, "pedido": mensaje}, ensure_ascii=False)}]}
+    try:
+        req = urllib.request.Request(endpoint, data=json.dumps(payload).encode("utf-8"),
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                     "Accept": "application/json", "User-Agent": "Vida-RPG/1.2"}, method="POST")
+        with urllib.request.urlopen(req, timeout=30) as respuesta:
+            contenido = json.loads(respuesta.read().decode("utf-8"))
+        texto = contenido["choices"][0]["message"]["content"]
+        inicio, fin = texto.find("{"), texto.rfind("}")
+        if inicio >= 0 and fin > inicio:
+            texto = texto[inicio:fin + 1]
+        resultado = json.loads(texto)
+        resultado.setdefault("respuesta", "Respuesta recibida")
+        resultado.setdefault("acciones", [])
+        return resultado
+    except (OSError, urllib.error.URLError, json.JSONDecodeError, KeyError, TimeoutError) as error:
+        return {"respuesta": f"No pude conectar con la IA: {error}", "acciones": []}
+
+
+def validar_acciones(acciones):
+    validas = []
+    if not isinstance(acciones, list):
+        return validas
+    for accion in acciones:
+        if not isinstance(accion, dict):
+            continue
+        tipo = accion.get("tipo")
+        if tipo == "agregar_mision":
+            area = accion.get("area", "")
+            titulo = str(accion.get("titulo", "")).strip()[:300]
+            xp = accion.get("xp", 20)
+            dias = str(accion.get("dias", DIAS)).upper()
+            hora = str(accion.get("hora", ""))
+            if area in D["stats"] and titulo and isinstance(xp, (int, float)) and 0 <= xp <= 500 \
+                    and dias and all(ch in DIAS for ch in dias) \
+                    and (not hora or re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", hora)):
+                validas.append({"tipo": tipo, "area": area, "titulo": titulo,
+                                "xp": int(xp), "dias": dias, "hora": hora})
+        elif tipo == "actualizar_contexto":
+            contexto = str(accion.get("contexto", "")).strip()[:100]
+            if contexto:
+                validas.append({"tipo": tipo, "contexto": contexto})
+        elif tipo == "agregar_area":
+            nombre = str(accion.get("nombre", "")).strip()[:50]
+            icono = str(accion.get("icono", "⭐")).strip()[:10]
+            color = str(accion.get("color", "#60a5fa"))
+            if nombre and nombre != "General" and nombre not in D["stats"] \
+                    and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                validas.append({"tipo": tipo, "nombre": nombre, "icono": icono, "color": color})
+        elif tipo == "plan_dia":
+            fecha = str(accion.get("fecha", ""))
+            tareas = accion.get("tareas", [])
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha) and isinstance(tareas, list):
+                limpias = []
+                for tarea in tareas[:30]:
+                    if isinstance(tarea, dict):
+                        hora = str(tarea.get("hora", ""))
+                        titulo = str(tarea.get("titulo", "")).strip()[:300]
+                        area = str(tarea.get("area", "")).strip()
+                        if titulo and (not hora or re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", hora)):
+                            limpias.append({"hora": hora, "titulo": titulo, "area": area})
+                validas.append({"tipo": tipo, "fecha": fecha, "tareas": limpias})
+    return validas
 
 
 def descripcion_desde_fuente(_area):
@@ -408,7 +501,7 @@ def main(page: ft.Page):
     def refresh():
         nav = ft.Row([B(("▸ " if ST["vista"] == k else "") + n, lambda _event, k=k: ir(k))
                       for k, n in (("hoy", "Hoy"), ("cal", "Calendario"), ("premios", "Premios"),
-                                   ("ed", "Editar"), ("ajustes", "Ajustes"))],
+                                   ("ed", "Editar"), ("chat", "Chat IA"), ("ajustes", "Ajustes"))],
                      wrap=True, spacing=6, run_spacing=6)
         global_data = nivel_global()
         header = ft.Row([
@@ -808,6 +901,58 @@ def main(page: ft.Page):
         return c + [T("Recetas", 20, weight=NEG), rt, B("Guardar recetas", g_rec),
                     T("Ajustes de XP", 20, weight=NEG), *tf.values(), B("Guardar ajustes", g_aj)]
 
+    def v_chat():
+        cfg = D["ia"]
+        entrada = ft.TextField(label="Pregunta o pide un plan", multiline=True,
+                               min_lines=2, max_lines=5,
+                               hint_text="Ej.: Hazme una rutina para esta semana")
+
+        def enviar(_event):
+            mensaje = entrada.value.strip()
+            if not mensaje:
+                return
+            cfg["historial"].append({"rol": "usuario", "texto": mensaje})
+            resultado = llamar_ia(mensaje)
+            cfg["historial"].append({"rol": "asistente", "texto": resultado["respuesta"]})
+            cfg["pendientes"] = validar_acciones(resultado.get("acciones", []))
+            entrada.value = ""
+            generar_sonido("registrar")
+            guardar()
+            refresh()
+
+        c: list[ft.Control] = [T("Asistente IA", 20, weight=NEG), entrada,
+                               B("Enviar", enviar),
+                               T("Configuración: Ajustes → Asistente IA", 11)]
+        for mensaje in cfg.get("historial", [])[-30:]:
+            etiqueta = "Tú" if mensaje["rol"] == "usuario" else "Asistente"
+            c.append(tarjeta(T(f"{etiqueta}: {mensaje['texto']}" , 13)))
+        pendientes = validar_acciones(cfg.get("pendientes", []))
+        if pendientes:
+            c.append(T("Cambios propuestos", 16, weight=NEG))
+            for accion in pendientes:
+                c.append(tarjeta(T(json.dumps(accion, ensure_ascii=False), 12)))
+            c.append(B("Aplicar cambios", aplicar_acciones))
+            c.append(B("Descartar cambios", lambda _event: (cfg.__setitem__("pendientes", []), guardar(), refresh())))
+        return c
+
+    def aplicar_acciones(_event):
+        pendientes = validar_acciones(D["ia"].get("pendientes", []))
+        for accion in pendientes:
+            tipo = accion["tipo"]
+            if tipo == "agregar_mision":
+                D["actividades"].append(act(accion["area"], accion["titulo"], accion["xp"],
+                                            dias=accion["dias"], hora=accion["hora"]))
+            elif tipo == "actualizar_contexto":
+                D["contexto"] = accion["contexto"]
+            elif tipo == "agregar_area":
+                D["stats"][accion["nombre"]] = {"icon": accion["icono"], "color": accion["color"]}
+            elif tipo == "plan_dia":
+                D.setdefault("planes", {})[accion["fecha"]] = accion["tareas"]
+        D["ia"]["pendientes"] = []
+        guardar()
+        refresh()
+        aviso("Cambios del asistente aplicados")
+
     def v_ajustes():
         app = D["ajustes_app"]
         sw_sonido = ft.Switch(label="Sonidos activados", value=bool(app["sonido"]))
@@ -817,6 +962,14 @@ def main(page: ft.Page):
         antes = ft.TextField(label="Avisar minutos antes", value=str(app["notificar_antes_min"]))
         fuente = ft.TextField(label="URL de fuente diaria (texto plano o JSON)",
                               value=app["fuente_diaria"])
+        ia = D["ia"]
+        ia_endpoint = ft.TextField(label="Endpoint IA compatible con OpenAI",
+                                   value=ia["endpoint"])
+        ia_modelo = ft.TextField(label="Modelo", value=ia["modelo"])
+        ia_key = ft.TextField(label="API key", value=ia["api_key"], password=True,
+                              can_reveal_password=True)
+        ia_temp = ft.Slider(min=0, max=1.5, divisions=15,
+                            value=float(ia["temperatura"]), label="Temperatura {value}")
 
         def guardar_app(_event):
             try:
@@ -831,6 +984,9 @@ def main(page: ft.Page):
                         "notificaciones": sw_notificaciones.value,
                         "notificar_antes_min": lead,
                         "fuente_diaria": fuente.value.strip()})
+            ia.update({"endpoint": ia_endpoint.value.strip(), "modelo": ia_modelo.value.strip(),
+                       "api_key": ia_key.value.strip(),
+                       "temperatura": float(ia_temp.value if ia_temp.value is not None else ia["temperatura"])} )
             guardar()
             generar_sonido("guardar")
             refresh()
@@ -858,6 +1014,7 @@ def main(page: ft.Page):
                 sw_sonido, volumen, B("Probar sonido", probar_sonido),
                 sw_notificaciones, antes, B("Probar notificación", probar_notificacion),
                 T("Fuente diaria", 16, weight=NEG), fuente,
+                T("IA (beta)", 16, weight=NEG), ia_endpoint, ia_modelo, ia_key, ia_temp,
                 B("Guardar ajustes", guardar_app),
                 T("Datos", 16, weight=NEG),
                 B("Reiniciar todo a cero", resetear),
@@ -866,7 +1023,7 @@ def main(page: ft.Page):
                 T("Sonidos y notificaciones usan recursos del sistema cuando están disponibles.", 11)]
 
     VISTAS = {"hoy": v_hoy, "cal": v_cal, "premios": v_premios,
-              "ed": v_ed, "ajustes": v_ajustes}
+              "ed": v_ed, "chat": v_chat, "ajustes": v_ajustes}
     page.add(ft.SafeArea(content=root, expand=True))
     refresh()
     page.run_task(comprobar_recordatorios)
