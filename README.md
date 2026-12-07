@@ -2,7 +2,11 @@
 
 Tus stats de vida como un videojuego. Cada área (ejercicio, alimentación, socialización, estudio, lectura y mente) es una rueda que sube de nivel conforme completas misiones diarias.
 
-**[Descargar el APK para Android](https://github.com/Droxox/Vida-rpg/releases/latest)** · Versión 1.1.0 · Código abierto (MIT)
+**[Descargar el APK para Android](https://github.com/Droxox/Vida-rpg/releases/latest)** · Versión 1.2.1 · Código abierto (MIT)
+
+## Novedades de la 1.2.1
+
+- Corregida la reproducción de sonidos en Android mediante `flet-audio`.
 
 ## Novedades de la 1.1.0
 
@@ -51,8 +55,8 @@ En tu equipo (la primera vez descarga Flutter, JDK 17 y el Android SDK automáti
 
 Con GitHub Actions: al subir una etiqueta de versión se compila el APK y se publica en una Release.
 
-    git tag v1.1.0
-    git push origin v1.1.0
+    git tag v1.2.1
+    git push origin v1.2.1
 
 También puedes lanzarlo a mano desde Actions → Build APK → Run workflow.
 

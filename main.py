@@ -1,4 +1,4 @@
-"""Vida RPG v1.1.0: tus stats de vida como un videojuego (Flet: PC y Android).
+"""Vida RPG v1.2.1: tus stats de vida como un videojuego (Flet: PC y Android).
 
 PC:       pip install "flet[all]"   y luego   flet run
 Android:  flet build apk   (o usa el workflow de GitHub Actions incluido)
@@ -21,10 +21,10 @@ import urllib.error
 import uuid
 from pathlib import Path
 
-import flet as ft
-import flet.canvas as cv
+import flet as ft # type: ignore
+import flet.canvas as cv # type: ignore
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 DB = Path(os.getenv("FLET_APP_STORAGE_DATA") or ".") / "datos_vida_rpg.json"
 CALIDADES = ["Bien", "Más o menos", "Mal"]
 PALETA = ["#ff6b6b", "#4ade80", "#60a5fa", "#c084fc", "#fbbf24", "#22d3ee", "#f472b6", "#a3e635"]
@@ -220,6 +220,13 @@ def generar_sonido(tipo="click"):
         "reset": "reset.wav",
         "prueba": "prueba.wav",
     }.get(tipo, "click.wav")
+
+    # En Android, los reproductores Linux (aplay/paplay) no existen.
+    # Usar aquí el reproductor nativo inicializado por flet_audio.
+    if AUDIO_PLAYER is not None:
+        play_audio(archivo, float(ajustes.get("sonido_volumen", 0.5)))
+        return
+
     ruta = str(Path("assets") / archivo)
     try:
         if os.name == "posix" and os.path.exists(ruta):
@@ -766,7 +773,7 @@ def main(page: ft.Page):
             c.append(tarjeta(
                 T(f"{p['icono'] if ok else '🔒'} {p['texto']}"),
                 T(f"Nivel {p['nivel']} en {p['area']}" +
-                  ("" if ok else f" (vas en {nivel_de(p['area'])})"), 11),
+                  ("" if ok else f" (vas en {nivel_de(p['area'])})", 11),
                 ft.Row([
                     B("Tomar", lambda _event, p=p: tomar(p), disabled=not ok),
                     IB(ft.Icons.EDIT, lambda _event, p=p: ed_premio(p)),
@@ -1019,7 +1026,7 @@ def main(page: ft.Page):
                 T("Datos", 16, weight=NEG),
                 B("Reiniciar todo a cero", resetear),
                 T("Acerca de", 16, weight=NEG),
-                T("Vida RPG v1.2 · Tu progreso local, sin cuentas ni servidores externos.", 12),
+                T("Vida RPG v1.2.1 · Tu progreso local, sin cuentas ni servidores externos.", 12),
                 T("Sonidos y notificaciones usan recursos del sistema cuando están disponibles.", 11)]
 
     VISTAS = {"hoy": v_hoy, "cal": v_cal, "premios": v_premios,
@@ -1033,7 +1040,7 @@ def main(page: ft.Page):
         try:
             fa = importlib.import_module("flet_audio")
             global AUDIO_PLAYER
-            AUDIO_PLAYER = fa.Audio(src="click.wav", autoplay=False,
+            AUDIO_PLAYER = fa.Audio(src="assets/click.wav", autoplay=False,
                                     volume=float(D["ajustes_app"]["sonido_volumen"]))
             page.overlay.append(AUDIO_PLAYER)
         except ImportError:
@@ -1044,7 +1051,7 @@ def play_audio(archivo, volumen=1.0):
     global AUDIO_PLAYER
     if AUDIO_PLAYER is not None:
         try:
-            AUDIO_PLAYER.src = archivo
+            AUDIO_PLAYER.src = f"assets/{archivo}"
             AUDIO_PLAYER.volume = volumen
             AUDIO_PLAYER.update()
             import asyncio

@@ -1,9 +1,9 @@
 [project]
 name = "vida-rpg"
-version = "1.1.0"
+version = "1.2.1"
 description = "Tus stats de vida como un videojuego"
 requires-python = ">=3.10"
-dependencies = ["flet>=1.0"]
+dependencies = ["flet>=1.0", "flet-audio==1.1.4"]
 
 [tool.flet]
 org = "dev.vidarpg"
