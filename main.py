@@ -100,7 +100,8 @@ def nuevo():
                              "notificaciones": True, "notificar_antes_min": 5,
                              "fuente_diaria": ""},
             "nivel_global": {"xp": 0, "nivel": 1},
-            "descripciones_diarias": {"fecha": "", "area": {}}}
+            "descripciones_diarias": {"fecha": "", "area": {}},
+            "semilla_rotacion": {}}
 
 
 def migrar(d):
@@ -113,6 +114,7 @@ def migrar(d):
     n["ajustes_app"].update(d.get("ajustes_app", {}))
     n["nivel_global"].update(d.get("nivel_global", {}))
     n["descripciones_diarias"] = d.get("descripciones_diarias", n["descripciones_diarias"])
+    n["semilla_rotacion"] = d.get("semilla_rotacion", {})
     n["log"] = [{"id": nid(), "fecha": e["fecha"], "hora": "", "area": e.get("stat", e.get("area", "")),
                  "texto": e["texto"], "calidad": e["calidad"], "xp": e["xp"], "mid": "", "tipo": "tarea"}
                 for e in d.get("log", [])]
@@ -264,6 +266,8 @@ def recetas():
 def misiones(f):
     """Lista de (área, título, xp, id, hora) para la fecha f."""
     o, d = f.toordinal(), DIAS[f.weekday()]
+    if f.isoformat() not in D.setdefault("semilla_rotacion", {}):
+        D["semilla_rotacion"][f.isoformat()] = random.randrange(1, 1_000_000)
     iso = f.isoformat()
     ok = [a for a in D["actividades"] if a["activa"] and d in a["dias"].upper() and a["area"] in D["stats"]
           and a["contexto"] in ("", D["contexto"])]
@@ -274,6 +278,8 @@ def misiones(f):
         else:
             ms.append(a)
     ms += [g[o % len(g)] for g in grupos.values()]
+    rng_fecha = random.Random(D["semilla_rotacion"][f.isoformat()])
+    ms += [rng_fecha.choice(g) for g in grupos.values()]
     out = [(a["area"], a["titulo"], a["xp"], f"{iso}|{a['id']}", a["hora"]) for a in ms]
     if "Alimentación" in D["stats"]:
         rnd = random.Random(o)
@@ -558,8 +564,12 @@ def main(page: ft.Page):
             refresh()
 
         def regenerar(_event):
+            hoy_iso = hoy()
+            D["ocultas"] = [m for m in D["ocultas"] if not m.startswith(hoy_iso)]
+            D.setdefault("semilla_rotacion", {})[hoy_iso] = random.randrange(1, 1_000_000)
             guardar()
             refresh()
+            aviso("Misiones regeneradas")
 
         return ([T(f"Hoy: +{xp_hoy} XP · Misiones {hechas}/{len(ms)}", 15),
                  ft.ProgressBar(value=hechas / len(ms) if ms else 0, color="#4ade80"),
