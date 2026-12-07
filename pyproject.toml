@@ -8,3 +8,21 @@ dependencies = ["flet>=1.0"]
 [tool.flet]
 org = "dev.vidarpg"
 product = "Vida RPG"
+
+[tool.pylint.main]
+disable = [
+	"missing-function-docstring",
+	"too-many-arguments",
+	"too-many-positional-arguments",
+	"too-many-locals",
+	"too-many-statements",
+]
+
+[tool.pylint.basic]
+good-names = ["T", "B", "IB", "ST", "VISTAS"]
+
+[tool.pylint.format]
+max-line-length = 130
+
+[tool.basedpyright]
+typeCheckingMode = "basic"

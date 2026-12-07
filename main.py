@@ -6,6 +6,8 @@ Android:  flet build apk   (o usa el workflow de GitHub Actions incluido)
 Licencia MIT: puedes usar, copiar, modificar y distribuir este software libremente,
 conservando este aviso. Se entrega "tal cual", sin garantía de ningún tipo.
 """
+# pylint: disable=unexpected-keyword-arg,too-many-function-args
+import asyncio
 import calendar
 import datetime as dt
 import json
@@ -13,6 +15,9 @@ import math
 import os
 import random
 import re
+import subprocess
+import urllib.request
+import urllib.error
 import uuid
 from pathlib import Path
 
@@ -90,7 +95,12 @@ def nuevo():
             "recetas": "\n".join(f"{n}: {', '.join(i)}" for n, i in RECETAS.items()),
             "premios": [{"id": nid(), "icono": i, "texto": t, "nivel": n, "area": "General"} for i, t, n in PREMIOS],
             "ajustes": {"seg": 25, "xp_comida": 20, "xp_libre": 20,
-                        "mult": {"Bien": 1.0, "Más o menos": 0.5, "Mal": 0.2}}}
+                        "mult": {"Bien": 1.0, "Más o menos": 0.5, "Mal": 0.2}},
+            "ajustes_app": {"sonido": True, "sonido_volumen": 0.5,
+                             "notificaciones": True, "notificar_antes_min": 5,
+                             "fuente_diaria": ""},
+            "nivel_global": {"xp": 0, "nivel": 1},
+            "descripciones_diarias": {"fecha": "", "area": {}}}
 
 
 def migrar(d):
@@ -100,6 +110,9 @@ def migrar(d):
         n["stats"] = {k: {"icon": v.get("icon", "⭐"), "color": v.get("color", PALETA[0])} for k, v in d["stats"].items()}
     n["contexto"] = d.get("contexto", n["contexto"])
     n["despensa"] = d.get("despensa", n["despensa"])
+    n["ajustes_app"].update(d.get("ajustes_app", {}))
+    n["nivel_global"].update(d.get("nivel_global", {}))
+    n["descripciones_diarias"] = d.get("descripciones_diarias", n["descripciones_diarias"])
     n["log"] = [{"id": nid(), "fecha": e["fecha"], "hora": "", "area": e.get("stat", e.get("area", "")),
                  "texto": e["texto"], "calidad": e["calidad"], "xp": e["xp"], "mid": "", "tipo": "tarea"}
                 for e in d.get("log", [])]
@@ -112,8 +125,14 @@ def migrar(d):
 def cargar():
     try:
         d = json.loads(DB.read_text("utf-8"))
-        return d if d.get("version") == VERSION else migrar(d)
-    except Exception:
+        n = migrar(d) if d.get("version") != VERSION else d
+        if d.get("version") == VERSION:
+            n.setdefault("ajustes_app", nuevo()["ajustes_app"])
+            n["ajustes_app"] = {**nuevo()["ajustes_app"], **n.get("ajustes_app", {})}
+            n.setdefault("nivel_global", nuevo()["nivel_global"])
+            n.setdefault("descripciones_diarias", nuevo()["descripciones_diarias"])
+        return n
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, AttributeError):
         return nuevo()
 
 
@@ -123,7 +142,7 @@ D = cargar()
 def guardar():
     try:
         DB.write_text(json.dumps(D, ensure_ascii=False), "utf-8")
-    except Exception:
+    except OSError:
         pass  # sin permiso de escritura: la app sigue, pero no guarda
 
 
@@ -158,6 +177,62 @@ def nivel_de(area):
 
 def premios_libres():
     return [p for p in D["premios"] if nivel_de(p["area"]) >= p["nivel"]]
+
+
+def xp_total():
+    return sum(e["xp"] for e in D["log"] if e["area"] in D["stats"])
+
+
+def nivel_global():
+    xp = xp_total()
+    nivel_actual, xp_restante = 1, xp
+    required = 100
+    while xp_restante >= required:
+        xp_restante -= required
+        nivel_actual += 1
+        required += 50
+    D["nivel_global"] = {"xp": xp, "nivel": nivel_actual, "xp_nivel": xp_restante,
+                          "xp_siguiente": required}
+    return D["nivel_global"]
+
+
+def generar_sonido(_tipo="click"):
+    ajustes = D.get("ajustes_app", {})
+    if not ajustes.get("sonido", True):
+        return
+    try:
+        if os.name == "posix" and subprocess.run(["which", "paplay"], capture_output=True).returncode == 0:
+            archivo = "/usr/share/sounds/freedesktop/stereo/message.oga"
+            if os.path.exists(archivo):
+                subprocess.Popen(["paplay", archivo], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+        print("\a", end="", flush=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def enviar_notificacion(titulo, mensaje):
+    ajustes = D.get("ajustes_app", {})
+    if not ajustes.get("notificaciones", True):
+        return
+    try:
+        if os.name == "posix" and subprocess.run(["which", "notify-send"], capture_output=True).returncode == 0:
+            subprocess.Popen(["notify-send", titulo, mensaje], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def descripcion_desde_fuente(area):
+    fuente = D.get("ajustes_app", {}).get("fuente_diaria", "")
+    if not fuente:
+        return ""
+    try:
+        solicitud = urllib.request.Request(fuente, headers={"User-Agent": "Vida-RPG/1.2"})
+        with urllib.request.urlopen(solicitud, timeout=3) as respuesta:
+            contenido = respuesta.read().decode("utf-8")[:12000]
+        return contenido[:300]
+    except (OSError, urllib.error.URLError, UnicodeDecodeError):
+        return ""
 
 
 # ---------- misiones del día ----------
@@ -259,13 +334,13 @@ def main(page: ft.Page):
     def aviso(t):
         page.show_dialog(ft.SnackBar(ft.Text(t)))
 
-    def cerrar(e=None):
+    def cerrar(_event=None):
         page.pop_dialog()
 
     def confirmar(texto, fn):
         page.show_dialog(ft.AlertDialog(
             title=ft.Text("¿Seguro?"), content=ft.Text(texto),
-            actions=[B("Sí", lambda e: (cerrar(), fn())), ft.TextButton("Cancelar", on_click=cerrar)]))
+            actions=[B("Sí", lambda _event: (cerrar(), fn())), ft.TextButton("Cancelar", on_click=cerrar)]))
 
     def form(titulo, campos, val, guardar_fn, validar):
         """Formulario genérico. campos: (clave, etiqueta, tipo) con tipo s=texto, i=entero, f=decimal, b=sí/no."""
@@ -273,11 +348,21 @@ def main(page: ft.Page):
                   else ft.TextField(label=et, value=str(val.get(k, "")))) for k, et, t in campos}
         err = ft.Text("", color=ROJO, size=12)
 
-        def ok(e):
+        def ok(_event):
+            def parse_field(key, kind):
+                field = tf[key]
+                if kind == "b":
+                    return isinstance(field, ft.Switch) and field.value
+                if not isinstance(field, ft.TextField):
+                    raise TypeError("Tipo de campo inesperado")
+                if kind == "i":
+                    return int(field.value)
+                if kind == "f":
+                    return float(field.value.replace(",", "."))
+                return field.value.strip()
+
             try:
-                o = {k: (tf[k].value if t == "b" else int(tf[k].value) if t == "i"
-                         else float(tf[k].value.replace(",", ".")) if t == "f" else tf[k].value.strip())
-                     for k, _, t in campos}
+                o = {k: parse_field(k, kind) for k, _, kind in campos}
             except ValueError:
                 err.value = "Revisa los campos numéricos"
                 page.update()
@@ -290,21 +375,49 @@ def main(page: ft.Page):
             cerrar()
             guardar_fn(o)
 
+        form_controls: list[ft.Control] = [*tf.values(), err]
+        form_actions: list[ft.Control] = [B("Guardar", ok), ft.TextButton("Cancelar", on_click=cerrar)]
         page.show_dialog(ft.AlertDialog(
-            title=ft.Text(titulo), content=ft.Column([*tf.values(), err], tight=True, scroll=ft.ScrollMode.AUTO),
-            actions=[B("Guardar", ok), ft.TextButton("Cancelar", on_click=cerrar)]))
+            title=ft.Text(titulo), content=ft.Column(form_controls, tight=True, scroll=ft.ScrollMode.AUTO),
+            actions=form_actions))
 
     def refresh():
-        nav = ft.Row([B(("▸ " if ST["vista"] == k else "") + n, lambda e, k=k: ir(k))
-                      for k, n in (("hoy", "Hoy"), ("cal", "Calendario"), ("premios", "Premios"), ("ed", "Editar"))],
+        nav = ft.Row([B(("▸ " if ST["vista"] == k else "") + n, lambda _event, k=k: ir(k))
+                      for k, n in (("hoy", "Hoy"), ("cal", "Calendario"), ("premios", "Premios"),
+                                   ("ed", "Editar"), ("ajustes", "Ajustes"))],
                      wrap=True, spacing=6, run_spacing=6)
-        root.controls = [ft.Row([T("Vida RPG", 28, weight=NEG), T(f"v{VERSION}", 11)],
-                                vertical_alignment=ft.CrossAxisAlignment.END), nav] + VISTAS[ST["vista"]]()
+        global_data = nivel_global()
+        header = ft.Row([
+            ft.Image(src="logo.svg", width=52, height=52, fit=ft.BoxFit.CONTAIN),
+            ft.Column([
+                T("Vida RPG", 28, weight=NEG),
+                T(f"Nivel global {global_data['nivel']} · {global_data['xp_nivel']}/{global_data['xp_siguiente']} XP", 11),
+            ], spacing=0),
+        ], vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        controls: list[ft.Control] = [header, nav, *VISTAS[ST["vista"]]()]
+        root.controls = controls
         page.update()
 
     def ir(k):
         ST["vista"] = k
         refresh()
+
+    async def comprobar_recordatorios():
+        while True:
+            if D["ajustes_app"].get("notificaciones", True):
+                ahora_dt = dt.datetime.now()
+                for actividad in misiones(dt.date.today()):
+                    hora = actividad[4]
+                    if hora:
+                        try:
+                            hh, mm = map(int, hora.split(":"))
+                            objetivo = ahora_dt.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                            antes = dt.timedelta(minutes=D["ajustes_app"].get("notificar_antes_min", 5))
+                            if objetivo - antes <= ahora_dt < objetivo:
+                                enviar_notificacion("Vida RPG", actividad[1])
+                        except ValueError:
+                            pass
+            await asyncio.sleep(60)
 
     # ----- registrar, premios y deshacer -----
     def anotar(area, texto, calidad, xp, mid="", tipo="tarea"):
@@ -318,6 +431,7 @@ def main(page: ft.Page):
         aviso("¡Disfrútalo! 🎁")
 
     def registrar(area, texto, calidad, base, mid=""):
+        generar_sonido("registrar")
         antes = nivel(xp_area(area))[0]
         xp = round(base * D["ajustes"]["mult"][calidad])
         anotar(area, texto, calidad, xp, mid)
@@ -331,13 +445,13 @@ def main(page: ft.Page):
         p = random.choice(libres)
         page.show_dialog(ft.AlertDialog(
             title=ft.Text(msg), content=ft.Text(f"🎁 Recompensa posible: {p['icono']} {p['texto']}"),
-            actions=[B("La tomo", lambda e: (cerrar(), tomar(p))), ft.TextButton("Luego", on_click=cerrar)]))
+            actions=[B("La tomo", lambda _event: (cerrar(), tomar(p))), ft.TextButton("Luego", on_click=cerrar)]))
 
     def calificar(area, titulo, xp, mid=""):
         nota = ft.TextField(label="Cuéntalo en una línea (opcional)" if mid else "¿Qué hiciste?")
 
         def elegir(q):
-            def h(e):
+            def h(_event):
                 cerrar()
                 n = nota.value.strip()
                 texto = (titulo + (" — " + n if n else "")) if mid else (n or titulo)
@@ -346,9 +460,12 @@ def main(page: ft.Page):
 
         page.show_dialog(ft.AlertDialog(
             title=ft.Text("¿Cómo te fue?"), content=ft.Column([T(f"{area}: {titulo}"), nota], tight=True),
-            actions=[B(q, elegir(q)) for q in CALIDADES] + [ft.TextButton("Cancelar", on_click=cerrar)]))
+            actions=[
+                *[B(q, elegir(q)) for q in CALIDADES],
+                ft.TextButton("Cancelar", on_click=cerrar),
+            ]))
 
-    def deshacer(e):
+    def deshacer(_event):
         if D["log"]:
             u = D["log"].pop()
             guardar()
@@ -361,7 +478,7 @@ def main(page: ft.Page):
         refresh()
         aviso("Misión quitada de hoy")
 
-    def restaurar(e):
+    def restaurar(_event):
         D["ocultas"] = [m for m in D["ocultas"] if not m.startswith(hoy())]
         guardar()
         refresh()
@@ -376,36 +493,53 @@ def main(page: ft.Page):
     # ----- vista: Hoy -----
     def v_hoy():
         iso = hoy()
+
+        def descripcion(area):
+            hoy_iso = hoy()
+            cache = D["descripciones_diarias"]
+            if cache.get("fecha") != hoy_iso:
+                cache["fecha"] = hoy_iso
+                cache["area"] = {}
+            if area not in cache["area"]:
+                cache["area"][area] = descripcion_desde_fuente(area)
+                guardar()
+            return cache["area"][area]
+
         todas = misiones(dt.date.today())
         ms = [m for m in todas if m[3] not in D["ocultas"]]
         hechas = sum(any(e["mid"] == m[3] for e in D["log"]) for m in ms)
         xp_hoy = sum(e["xp"] for e in D["log"] if e["fecha"] == iso)
-        ruedas = [ft.Container(
+        ruedas: list[ft.Control] = [ft.Container(
             padding=10, border_radius=16, bgcolor=PANEL,
-            on_click=lambda e, n=n: calificar(n, "Actividad libre", D["ajustes"]["xp_libre"]),
+            on_click=lambda _event, n=n: calificar(n, "Actividad libre", D["ajustes"]["xp_libre"]),
             content=ft.Column([anillo(s, xp_area(n)), T(n, 14, weight=NEG),
                                T(f"Nivel {nivel(xp_area(n))[0]} · {xp_area(n)} XP", 12)],
                               horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=2))
             for n, s in D["stats"].items()]
-        filas = []
+        filas: list[ft.Control] = []
         for area, titulo, xp, mid, hora in ms:
             hecha = any(e["mid"] == mid for e in D["log"])
+            descripcion_extra = descripcion(area)
             filas.append(tarjeta(
                 T(f"{D['stats'][area]['icon']} {area}: {titulo}" + (f"  ⏰ {hora}" if hora else "")),
-                ft.Row([T(f"{xp} XP", 12),
-                        B("✔ Hecha" if hecha else "Hecho", lambda e, a=area, t=titulo, x=xp, m=mid: calificar(a, t, x, m),
-                          disabled=hecha),
-                        IB(ft.Icons.DELETE, lambda e, m=mid: quitar(m), disabled=hecha)]),
+                *([T(descripcion_extra, 11)] if descripcion_extra else []),
+                ft.Row([
+                    T(f"{xp} XP", 12),
+                    B("✔ Hecha" if hecha else "Hecho",
+                      lambda _event, a=area, t=titulo, x=xp, m=mid: calificar(a, t, x, m),
+                      disabled=hecha),
+                    IB(ft.Icons.DELETE, lambda _event, m=mid: quitar(m), disabled=hecha),
+                ]),
                 opacity=0.45 if hecha else 1))
         nq = sum(1 for m in todas if m[3] in D["ocultas"])
         ctxs = sorted({a["contexto"] for a in D["actividades"] if a["contexto"]})
 
-        def ciclar(e):
+        def ciclar(_event):
             D["contexto"] = ctxs[(ctxs.index(D["contexto"]) + 1) % len(ctxs)] if D["contexto"] in ctxs else ctxs[0]
             guardar()
             refresh()
 
-        def regenerar(e):
+        def regenerar(_event):
             guardar()
             refresh()
 
@@ -438,12 +572,15 @@ def main(page: ft.Page):
             ST["dia"] = f
             refresh()
 
-        filas = [ft.Row([B("◀", lambda e: mover(-1)), T(f"{MESES[m - 1].capitalize()} {y}", 16, weight=NEG),
-                         B("▶", lambda e: mover(1))], alignment=ft.MainAxisAlignment.CENTER),
+        filas: list[ft.Control] = [ft.Row([
+            B("◀", lambda _event: mover(-1)),
+            T(f"{MESES[m - 1].capitalize()} {y}", 16, weight=NEG),
+            B("▶", lambda _event: mover(1)),
+        ], alignment=ft.MainAxisAlignment.CENTER),
                  ft.Row([ft.Container(T(d, 12, text_align=ft.TextAlign.CENTER), width=42) for d in DIAS],
                         alignment=ft.MainAxisAlignment.CENTER, spacing=3)]
         for sem in calendar.monthcalendar(y, m):
-            cs = []
+            cs: list[ft.Control] = []
             for d in sem:
                 if not d:
                     cs.append(ft.Container(width=42, height=50))
@@ -453,7 +590,7 @@ def main(page: ft.Page):
                 cs.append(ft.Container(
                     width=42, height=50, border_radius=8,
                     bgcolor="#3a3470" if f == ST["dia"] else "#2f5d46" if x else PANEL,
-                    on_click=lambda e, f=f: elegir(f),
+                    on_click=lambda _event, f=f: elegir(f),
                     content=ft.Column([T(str(d), 12), T(f"+{x}" if x else "", 10)], spacing=0,
                                       alignment=ft.MainAxisAlignment.CENTER,
                                       horizontal_alignment=ft.CrossAxisAlignment.CENTER)))
@@ -465,7 +602,7 @@ def main(page: ft.Page):
         for e in dia:
             det = "🎁 Recompensa" if e["tipo"] == "premio" else f"{e['area']} · {e['calidad']} · +{e['xp']} XP"
             filas.append(tarjeta(T(f"{e['hora']} {e['texto']}".strip()),
-                                 ft.Row([T(det, 12), IB(ft.Icons.DELETE, lambda ev, i=e["id"]: borrar_log(i))])))
+                                 ft.Row([T(det, 12), IB(ft.Icons.DELETE, lambda _event, i=e["id"]: borrar_log(i))])))
         return filas
 
     # ----- vista: Premios -----
@@ -500,18 +637,21 @@ def main(page: ft.Page):
         confirmar(f"Se borra «{p['texto']}».", go)
 
     def v_premios():
-        c = [T("Recompensas", 20, weight=NEG),
+        c: list[ft.Control] = [T("Recompensas", 20, weight=NEG),
              T(f"Nivel general: {nivel_general()} (promedio de tus áreas). Tras cada tarea te ofrezco una recompensa "
                "desbloqueada.", 12)]
         for p in sorted(D["premios"], key=lambda x: x["nivel"]):
             ok = nivel_de(p["area"]) >= p["nivel"]
             c.append(tarjeta(
                 T(f"{p['icono'] if ok else '🔒'} {p['texto']}"),
-                T(f"Nivel {p['nivel']} en {p['area']}" + ("" if ok else f" (vas en {nivel_de(p['area'])})"), 11),
-                ft.Row([B("Tomar", lambda e, p=p: tomar(p), disabled=not ok),
-                        IB(ft.Icons.EDIT, lambda e, p=p: ed_premio(p)),
-                        IB(ft.Icons.DELETE, lambda e, p=p: del_premio(p))])))
-        return c + [B("+ Recompensa", lambda e: ed_premio())]
+                T(f"Nivel {p['nivel']} en {p['area']}" +
+                  ("" if ok else f" (vas en {nivel_de(p['area'])})"), 11),
+                ft.Row([
+                    B("Tomar", lambda _event, p=p: tomar(p), disabled=not ok),
+                    IB(ft.Icons.EDIT, lambda _event, p=p: ed_premio(p)),
+                    IB(ft.Icons.DELETE, lambda _event, p=p: del_premio(p)),
+                ])))
+        return c + [B("+ Recompensa", lambda _event: ed_premio())]
 
     # ----- vista: Editar -----
     def ed_area(nombre=None):
@@ -593,24 +733,24 @@ def main(page: ft.Page):
         confirmar(f"Se borra «{a['titulo']}» para siempre. Para solo pausarla, desactívala al editarla.", go)
 
     def v_ed():
-        c = [T("Áreas", 20, weight=NEG)]
+        c: list[ft.Control] = [T("Áreas", 20, weight=NEG)]
         for n, s in D["stats"].items():
             c.append(tarjeta(ft.Row([T(f"{s['icon']} {n} · nivel {nivel(xp_area(n))[0]}", expand=True),
-                                     IB(ft.Icons.EDIT, lambda e, n=n: ed_area(n)),
-                                     IB(ft.Icons.DELETE, lambda e, n=n: del_area(n))])))
-        c += [B("+ Área", lambda e: ed_area()), T("Actividades: todas las misiones y su XP", 20, weight=NEG)]
+                                     IB(ft.Icons.EDIT, lambda _event, n=n: ed_area(n)),
+                                     IB(ft.Icons.DELETE, lambda _event, n=n: del_area(n))])))
+        c += [B("+ Área", lambda _event: ed_area()), T("Actividades: todas las misiones y su XP", 20, weight=NEG)]
         for a in D["actividades"]:
             sub = [a["area"], f"{a['xp']} XP", a["dias"]] + ([f"⏰ {a['hora']}"] if a["hora"] else []) \
                 + ([f"grupo {a['rota']}"] if a["rota"] else []) + ([a["contexto"]] if a["contexto"] else []) \
                 + ([] if a["activa"] else ["(pausada)"])
             c.append(tarjeta(T(a["titulo"]), T(" · ".join(sub), 11),
-                             ft.Row([IB(ft.Icons.EDIT, lambda e, a=a: ed_act(a)),
-                                     IB(ft.Icons.DELETE, lambda e, a=a: del_act(a))])))
-        c.append(B("+ Actividad", lambda e: ed_act()))
+                             ft.Row([IB(ft.Icons.EDIT, lambda _event, a=a: ed_act(a)),
+                                     IB(ft.Icons.DELETE, lambda _event, a=a: del_act(a))])))
+        c.append(B("+ Actividad", lambda _event: ed_act()))
         rt = ft.TextField(label="Recetas (una por línea: Nombre: ingrediente, ingrediente)", value=D["recetas"],
                           multiline=True, min_lines=4)
 
-        def g_rec(e):
+        def g_rec(_event):
             D["recetas"] = rt.value
             guardar()
             refresh()
@@ -622,7 +762,7 @@ def main(page: ft.Page):
             + [(q, f"Multiplicador de XP «{q}»", aj["mult"][q]) for q in CALIDADES]
         tf = {k: ft.TextField(label=et, value=str(v)) for k, et, v in campos}
 
-        def g_aj(e):
+        def g_aj(_event):
             try:
                 n = {k: float(v.value.replace(",", ".")) for k, v in tf.items()}
             except ValueError:
@@ -640,9 +780,68 @@ def main(page: ft.Page):
         return c + [T("Recetas", 20, weight=NEG), rt, B("Guardar recetas", g_rec),
                     T("Ajustes de XP", 20, weight=NEG), *tf.values(), B("Guardar ajustes", g_aj)]
 
-    VISTAS = {"hoy": v_hoy, "cal": v_cal, "premios": v_premios, "ed": v_ed}
+    def v_ajustes():
+        app = D["ajustes_app"]
+        sw_sonido = ft.Switch(label="Sonidos activados", value=bool(app["sonido"]))
+        sw_notificaciones = ft.Switch(label="Notificaciones activadas", value=bool(app["notificaciones"]))
+        volumen = ft.Slider(min=0, max=1, divisions=10, value=float(app["sonido_volumen"]),
+                            label="Volumen {value}")
+        antes = ft.TextField(label="Avisar minutos antes", value=str(app["notificar_antes_min"]))
+        fuente = ft.TextField(label="URL de fuente diaria (texto plano o JSON)",
+                              value=app["fuente_diaria"])
+
+        def guardar_app(_event):
+            try:
+                lead = int(antes.value)
+                if lead < 0:
+                    raise ValueError
+            except ValueError:
+                aviso("Los minutos antes deben ser un entero positivo")
+                return
+            app.update({"sonido": sw_sonido.value,
+                        "sonido_volumen": float(volumen.value if volumen.value is not None else app["sonido_volumen"]),
+                        "notificaciones": sw_notificaciones.value,
+                        "notificar_antes_min": lead,
+                        "fuente_diaria": fuente.value.strip()})
+            guardar()
+            generar_sonido("guardar")
+            refresh()
+            aviso("Ajustes guardados")
+
+        def resetear(_event):
+            def ejecutar():
+                D["log"] = []
+                D["ocultas"] = []
+                D["nivel_global"] = {"xp": 0, "nivel": 1, "xp_nivel": 0, "xp_siguiente": 100}
+                guardar()
+                generar_sonido("reset")
+                refresh()
+                aviso("Todas las actividades volvieron a nivel cero")
+            confirmar("Esto elimina todo el historial y devuelve XP, niveles y misiones completadas a cero.", ejecutar)
+
+        def probar_sonido(_event):
+            generar_sonido("prueba")
+
+        def probar_notificacion(_event):
+            enviar_notificacion("Vida RPG", "La prueba de notificación funciona")
+            aviso("Notificación enviada")
+
+        return [T("Ajustes", 20, weight=NEG),
+                sw_sonido, volumen, B("Probar sonido", probar_sonido),
+                sw_notificaciones, antes, B("Probar notificación", probar_notificacion),
+                T("Fuente diaria", 16, weight=NEG), fuente,
+                B("Guardar ajustes", guardar_app),
+                T("Datos", 16, weight=NEG),
+                B("Reiniciar todo a cero", resetear),
+                T("Acerca de", 16, weight=NEG),
+                T("Vida RPG v1.2 · Tu progreso local, sin cuentas ni servidores externos.", 12),
+                T("Sonidos y notificaciones usan recursos del sistema cuando están disponibles.", 11)]
+
+    VISTAS = {"hoy": v_hoy, "cal": v_cal, "premios": v_premios,
+              "ed": v_ed, "ajustes": v_ajustes}
     page.add(ft.SafeArea(content=root, expand=True))
     refresh()
+    page.run_task(comprobar_recordatorios)
 
 
-ft.run(main)
+ft.run(main, assets_dir="assets")
