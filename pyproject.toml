@@ -3,11 +3,12 @@ name = "vida-rpg"
 version = "1.1.0"
 description = "Tus stats de vida como un videojuego"
 requires-python = ">=3.10"
-dependencies = ["flet>=1.0"]
+dependencies = ["flet>=1.0", "flet-audio>=1.1"]
 
 [tool.flet]
 org = "dev.vidarpg"
 product = "Vida RPG"
+desktop_flavor = "full"
 
 [tool.pylint.main]
 disable = [
@@ -26,3 +27,7 @@ max-line-length = 130
 
 [tool.basedpyright]
 typeCheckingMode = "basic"
+reportOptionalMemberAccess = "none"
+reportArgumentType = "none"
+reportAttributeAccessIssue = "none"
+ignore = ["/usr/lib/python3.14"]

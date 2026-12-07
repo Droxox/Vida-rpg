@@ -23,8 +23,9 @@ from pathlib import Path
 
 import flet as ft
 import flet.canvas as cv
+import flet_audio as fa
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 DB = Path(os.getenv("FLET_APP_STORAGE_DATA") or ".") / "datos_vida_rpg.json"
 CALIDADES = ["Bien", "Más o menos", "Mal"]
 PALETA = ["#ff6b6b", "#4ade80", "#60a5fa", "#c084fc", "#fbbf24", "#22d3ee", "#f472b6", "#a3e635"]
@@ -104,7 +105,7 @@ def nuevo():
 
 
 def migrar(d):
-    """Convierte los datos de la v1.0.0 (o anteriores) al formato 1.1.0 sin perder XP ni historial."""
+    """Convierte los datos de la v1.0.0 (o anteriores) al formato 1.2.0 sin perder XP ni historial."""
     n = nuevo()
     if d.get("stats"):
         n["stats"] = {k: {"icon": v.get("icon", "⭐"), "color": v.get("color", PALETA[0])} for k, v in d["stats"].items()}
@@ -137,6 +138,7 @@ def cargar():
 
 
 D = cargar()
+AUDIO_PLAYER = None
 
 
 def guardar():
@@ -196,20 +198,40 @@ def nivel_global():
     return D["nivel_global"]
 
 
-def generar_sonido(_tipo="click"):
+def generar_sonido(tipo="click"):
     ajustes = D.get("ajustes_app", {})
     if not ajustes.get("sonido", True):
         return
+    volumen = max(0.0, min(1.0, float(ajustes.get("sonido_volumen", 0.5))))
+    archivo = {
+        "registrar": "registrar.wav",
+        "guardar": "guardar.wav",
+        "reset": "reset.wav",
+        "prueba": "prueba.wav",
+    }.get(tipo, "click.wav")
+
+    ruta = str(Path("assets") / archivo)
     try:
-        if os.name == "posix" and subprocess.run(["which", "paplay"], capture_output=True,
-                                                 check=False).returncode == 0:
-            archivo = "/usr/share/sounds/freedesktop/stereo/message.oga"
-            if os.path.exists(archivo):
-                subprocess.run(["paplay", archivo], check=False, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=2)
-                return
+        if os.name == "posix" and os.path.exists(ruta):
+            for reproductor in ("aplay", "paplay"):
+                disponible = subprocess.run(["which", reproductor], capture_output=True,
+                                            check=False).returncode == 0
+                if disponible:
+                    resultado = subprocess.run([reproductor, ruta], check=False,
+                                               stdout=subprocess.DEVNULL,
+                                               stderr=subprocess.DEVNULL, timeout=3)
+                    if resultado.returncode == 0:
+                        return
+
+        global AUDIO_PLAYER
+        if AUDIO_PLAYER is not None:
+            AUDIO_PLAYER.src = archivo
+            AUDIO_PLAYER.volume = volumen
+            AUDIO_PLAYER.update()
+            asyncio.create_task(AUDIO_PLAYER.play())
+            return
         print("\a", end="", flush=True)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, AttributeError, RuntimeError):
         pass
 
 
@@ -312,7 +334,11 @@ def T(t, size=13, **k):
 
 
 def B(t, fn, **k):
-    return ft.Button(t, on_click=fn, **k)
+    def with_sound(_event):
+        generar_sonido("click")
+        if fn:
+            fn(_event)
+    return ft.Button(t, on_click=with_sound, **k)
 
 
 def IB(icon, fn, **k):
@@ -844,6 +870,10 @@ def main(page: ft.Page):
     VISTAS = {"hoy": v_hoy, "cal": v_cal, "premios": v_premios,
               "ed": v_ed, "ajustes": v_ajustes}
     page.add(ft.SafeArea(content=root, expand=True))
+    global AUDIO_PLAYER
+    AUDIO_PLAYER = fa.Audio(src="click.wav", autoplay=False,
+                            volume=float(D["ajustes_app"]["sonido_volumen"]))
+    page.overlay.append(AUDIO_PLAYER)
     refresh()
     page.run_task(comprobar_recordatorios)
 
