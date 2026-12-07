@@ -201,10 +201,12 @@ def generar_sonido(_tipo="click"):
     if not ajustes.get("sonido", True):
         return
     try:
-        if os.name == "posix" and subprocess.run(["which", "paplay"], capture_output=True).returncode == 0:
+        if os.name == "posix" and subprocess.run(["which", "paplay"], capture_output=True,
+                                                 check=False).returncode == 0:
             archivo = "/usr/share/sounds/freedesktop/stereo/message.oga"
             if os.path.exists(archivo):
-                subprocess.Popen(["paplay", archivo], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run(["paplay", archivo], check=False, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=2)
                 return
         print("\a", end="", flush=True)
     except (OSError, subprocess.SubprocessError):
@@ -216,13 +218,15 @@ def enviar_notificacion(titulo, mensaje):
     if not ajustes.get("notificaciones", True):
         return
     try:
-        if os.name == "posix" and subprocess.run(["which", "notify-send"], capture_output=True).returncode == 0:
-            subprocess.Popen(["notify-send", titulo, mensaje], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if os.name == "posix" and subprocess.run(["which", "notify-send"], capture_output=True,
+                                                 check=False).returncode == 0:
+            subprocess.run(["notify-send", titulo, mensaje], check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
     except (OSError, subprocess.SubprocessError):
         pass
 
 
-def descripcion_desde_fuente(area):
+def descripcion_desde_fuente(_area):
     fuente = D.get("ajustes_app", {}).get("fuente_diaria", "")
     if not fuente:
         return ""
@@ -276,8 +280,8 @@ def misiones(f):
 
 
 # ---------- anillo segmentado ----------
-def anillo(s, xp_total):
-    n, xp = nivel(xp_total)
+def anillo(s, xp_value):
+    n, xp = nivel(xp_value)
     k, sg = 4 * n, seg()
     span = 360 / k
     gap = min(5, span * 0.25)
