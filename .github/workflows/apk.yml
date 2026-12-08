@@ -19,10 +19,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Instalar Flet y audio Android
+      - name: Instalar Flet
         run: |
-          pip install "flet[all]>=1.0"
-          pip install "flet-audio==1.1.4"
+          pip install "flet[all]==1.1.4"
 
       - name: Configurar firma Android
         env:
