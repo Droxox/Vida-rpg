@@ -1,4 +1,4 @@
-"""Vida RPG v1.2.0: tus stats de vida como un videojuego (Flet: PC y Android).
+"""Vida RPG v1.2.2: tus stats de vida como un videojuego (Flet: PC y Android).
 
 PC:       pip install "flet[all]"   y luego   flet run
 Android:  flet build apk   (o usa el workflow de GitHub Actions incluido)
@@ -20,10 +20,10 @@ import urllib.error
 import uuid
 from pathlib import Path
 
-import flet as ft
-import flet.canvas as cv
+import flet as ft # type: ignore
+import flet.canvas as cv # type: ignore
 
-VERSION = "1.2.0"
+VERSION = "1.2.2"
 DB = Path(os.getenv("FLET_APP_STORAGE_DATA") or ".") / "datos_vida_rpg.json"
 CALIDADES = ["Bien", "Más o menos", "Mal"]
 PALETA = ["#ff6b6b", "#4ade80", "#60a5fa", "#c084fc", "#fbbf24", "#22d3ee", "#f472b6", "#a3e635"]
@@ -65,7 +65,7 @@ def nuevo():
 
 
 def migrar(d):
-    """Convierte los datos de la v1.0.0 (o anteriores) al formato 1.2.0 sin perder XP ni historial."""
+    """Convierte los datos anteriores al formato 1.2.2 sin perder XP ni historial."""
     n = nuevo()
     if d.get("stats"):
         n["stats"] = {k: {"icon": v.get("icon", "⭐"), "color": v.get("color", PALETA[0])} for k, v in d["stats"].items()}
@@ -172,7 +172,7 @@ def generar_sonido(tipo="click"):
         "prueba": "prueba.wav",
     }.get(tipo, "click.wav")
     if AUDIO_PLAYER is not None:
-        AUDIO_PLAYER.src = archivo
+        AUDIO_PLAYER.src = f"assets/{archivo}"
         AUDIO_PLAYER.volume = float(ajustes.get("sonido_volumen", 0.5))
         if CURRENT_PAGE is not None:
             CURRENT_PAGE.run_task(AUDIO_PLAYER.play)
@@ -234,7 +234,7 @@ def llamar_ia(mensaje):
     try:
         req = urllib.request.Request(endpoint, data=json.dumps(payload).encode("utf-8"),
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
-                     "Accept": "application/json", "User-Agent": "Vida-RPG/1.2"}, method="POST")
+                     "Accept": "application/json", "User-Agent": "Vida-RPG/1.2.2"}, method="POST")
         with urllib.request.urlopen(req, timeout=30) as respuesta:
             contenido = json.loads(respuesta.read().decode("utf-8"))
         texto = contenido["choices"][0]["message"]["content"]
@@ -385,13 +385,14 @@ def main(page: ft.Page):
     page.padding = 12
     global AUDIO_PLAYER, NOTIFICATIONS, CURRENT_PAGE
     CURRENT_PAGE = page
-    try:
-        import flet_audio as fta
-        AUDIO_PLAYER = fta.Audio(src="click.wav", autoplay=False,
-                                 volume=float(D["ajustes_app"].get("sonido_volumen", 0.5)))
-        page.services.append(AUDIO_PLAYER)
-    except ImportError:
-        AUDIO_PLAYER = None
+    if page.platform in (ft.PagePlatform.ANDROID, ft.PagePlatform.ANDROID_TV):
+        try:
+            import flet_audio as fta
+            AUDIO_PLAYER = fta.Audio(src="assets/click.wav", autoplay=False,
+                                     volume=float(D["ajustes_app"].get("sonido_volumen", 0.5)))
+            page.services.append(AUDIO_PLAYER)
+        except ImportError:
+            AUDIO_PLAYER = None
     try:
         import flet_notifications as ftn
         NOTIFICATIONS = ftn.Notifications()
@@ -964,7 +965,7 @@ def main(page: ft.Page):
                 T("Datos", 16, weight=NEG),
                 B("Reiniciar todo a cero", resetear),
                 T("Acerca de", 16, weight=NEG),
-                T("Vida RPG v1.2 · Tu progreso se guarda localmente.", 12),
+                T("Vida RPG v1.2.2 · Tu progreso se guarda localmente.", 12),
                 T("Sonidos y notificaciones usan recursos del sistema cuando están disponibles.", 11)]
 
     VISTAS = {"hoy": v_hoy, "cal": v_cal, "ed": v_ed, "chat": v_chat, "ajustes": v_ajustes}
