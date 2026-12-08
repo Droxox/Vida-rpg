@@ -28,7 +28,22 @@ DB = Path(os.getenv("FLET_APP_STORAGE_DATA") or ".") / "datos_vida_rpg.json"
 CALIDADES = ["Bien", "Más o menos", "Mal"]
 PALETA = ["#ff6b6b", "#4ade80", "#60a5fa", "#c084fc", "#fbbf24", "#22d3ee", "#f472b6", "#a3e635"]
 BASE = {"Ejercicio": "💪", "Alimentación": "🥗", "Socialización": "🗣️", "Estudio": "📚", "Lectura": "📖", "Mente": "🧘"}
-FONDO, PANEL, TEXTO, ROJO = "#f3f6f2", "#ffffff", "#17251d", "#c0392b"
+PALETAS_TEMA = {
+    "light": {"fondo": "#f3f6f2", "panel": "#ffffff", "texto": "#17251d",
+              "secundario": "#66756b", "rojo": "#b42318", "borde": "#e2e9e3",
+              "nav_activo": "#e3eee7", "nav_texto": "#216b4d",
+              "dia_seleccionado": "#dceae0", "dia_con_xp": "#c6e2d0",
+              "semilla": "#28795b"},
+    "dark": {"fondo": "#111814", "panel": "#1c2720", "texto": "#edf4ef",
+             "secundario": "#a9b7ad", "rojo": "#ff9a90", "borde": "#35443a",
+             "nav_activo": "#315b43", "nav_texto": "#e8f4eb",
+             "dia_seleccionado": "#315b43", "dia_con_xp": "#264b37",
+             "semilla": "#8ccd9f"},
+}
+FONDO, PANEL, TEXTO, ROJO = (PALETAS_TEMA["light"][k] for k in ("fondo", "panel", "texto", "rojo"))
+SECUNDARIO, BORDE = PALETAS_TEMA["light"]["secundario"], PALETAS_TEMA["light"]["borde"]
+NAV_ACTIVO, NAV_TEXTO = PALETAS_TEMA["light"]["nav_activo"], PALETAS_TEMA["light"]["nav_texto"]
+DIA_SELECCIONADO, DIA_CON_XP = PALETAS_TEMA["light"]["dia_seleccionado"], PALETAS_TEMA["light"]["dia_con_xp"]
 DIAS = "LMXJVSD"  # X = miércoles
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
          "octubre", "noviembre", "diciembre"]
@@ -56,7 +71,7 @@ def nuevo():
             "ajustes": {"seg": 25, "xp_comida": 20, "xp_libre": 20,
                         "mult": {"Bien": 1.0, "Más o menos": 0.5, "Mal": 0.2}},
             "ajustes_app": {"sonido": True, "sonido_volumen": 0.5,
-                             "notificaciones": True, "notificar_antes_min": 5},
+                             "notificaciones": True, "notificar_antes_min": 5, "tema": "light"},
             "nivel_global": {"xp": 0, "nivel": 1},
             "ia": {"proveedor": "NVIDIA NIM", "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
                    "modelo": "nvidia/llama-3.1-nemotron-70b-instruct", "api_key": "",
@@ -112,6 +127,21 @@ D = cargar()
 AUDIO_PLAYER = None
 NOTIFICATIONS = None
 CURRENT_PAGE = None
+
+
+def aplicar_tema(page):
+    global FONDO, PANEL, TEXTO, ROJO, SECUNDARIO, BORDE, NAV_ACTIVO, NAV_TEXTO
+    global DIA_SELECCIONADO, DIA_CON_XP
+    modo = "dark" if D.get("ajustes_app", {}).get("tema") == "dark" else "light"
+    colores = PALETAS_TEMA[modo]
+    FONDO, PANEL, TEXTO, ROJO = (colores[k] for k in ("fondo", "panel", "texto", "rojo"))
+    SECUNDARIO, BORDE = colores["secundario"], colores["borde"]
+    NAV_ACTIVO, NAV_TEXTO = colores["nav_activo"], colores["nav_texto"]
+    DIA_SELECCIONADO, DIA_CON_XP = colores["dia_seleccionado"], colores["dia_con_xp"]
+    page.theme_mode = ft.ThemeMode.DARK if modo == "dark" else ft.ThemeMode.LIGHT
+    page.theme = ft.Theme(color_scheme_seed=PALETAS_TEMA["light"]["semilla"])
+    page.dark_theme = ft.Theme(color_scheme_seed=PALETAS_TEMA["dark"]["semilla"])
+    page.bgcolor = FONDO
 
 
 def guardar():
@@ -371,7 +401,7 @@ def IB(icon, fn, **k):
 
 def tarjeta(*c, **k):
     return ft.Container(content=ft.Column(list(c), spacing=4), padding=12, border_radius=8,
-                        bgcolor=PANEL, border=ft.Border.all(1, "#e2e9e3"), **k)
+                        bgcolor=PANEL, border=ft.Border.all(1, BORDE), **k)
 
 
 NEG = ft.FontWeight.BOLD
@@ -379,9 +409,8 @@ NEG = ft.FontWeight.BOLD
 
 def main(page: ft.Page):
     page.title = "Vida RPG"
-    page.theme_mode = ft.ThemeMode.LIGHT
-    page.theme = ft.Theme(color_scheme_seed="#28795b")
-    page.bgcolor = FONDO
+    D["ajustes_app"].setdefault("tema", "light")
+    aplicar_tema(page)
     page.padding = 12
     global AUDIO_PLAYER, NOTIFICATIONS, CURRENT_PAGE
     CURRENT_PAGE = page
@@ -452,6 +481,20 @@ def main(page: ft.Page):
             title=ft.Text(titulo), content=ft.Column(form_controls, tight=True, scroll=ft.ScrollMode.AUTO),
             actions=form_actions))
 
+    def alternar_tema(_event=None):
+        actual = D["ajustes_app"].get("tema", "light")
+        D["ajustes_app"]["tema"] = "light" if actual == "dark" else "dark"
+        guardar()
+        aplicar_tema(page)
+        refresh()
+
+    def boton_tema():
+        oscuro = D["ajustes_app"].get("tema") == "dark"
+        return ft.IconButton(
+            icon=ft.Icons.LIGHT_MODE if oscuro else ft.Icons.DARK_MODE,
+            tooltip="Cambiar a tema claro" if oscuro else "Cambiar a tema oscuro",
+            on_click=alternar_tema)
+
     def v_inicio():
         perfil = D.get("perfil", {})
         contexto = ft.TextField(label="Tu contexto actual", value=perfil.get("contexto", ""),
@@ -495,12 +538,13 @@ def main(page: ft.Page):
             ft.Container(height=18),
             ft.Row([ft.Image(src="logo.svg", width=56, height=56),
                     ft.Column([T("Vida RPG", 28, weight=NEG, color=TEXTO),
-                               T("Configura tu punto de partida", 14, color="#66756b")], spacing=0)],
+                               T("Configura tu punto de partida", 14, color=SECUNDARIO)], spacing=0),
+                    ft.Container(expand=True), boton_tema()],
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
             tarjeta(T("Tu plan", 19, weight=NEG),
                     T("La IA adapta tus misiones al contexto. También puedes dejarlo todo en manual.", 13)),
                         T("El perfil se envía al proveedor configurado solo al usar IA; el modo manual queda en el dispositivo.",
-                            11, color="#66756b"),
+                            11, color=SECUNDARIO),
             contexto, nutricion, metas, usar_ia, api_key, tareas, error,
             B("Guardar y entrar", entrar, icon=ft.Icons.ARROW_FORWARD),
         ]
@@ -513,13 +557,13 @@ def main(page: ft.Page):
         nav = ft.Row([ft.Button(content=ft.Row([
             ft.Icon(icon), T(n, 12)], spacing=6),
             on_click=lambda _event, k=k: ir(k),
-            style=ft.ButtonStyle(bgcolor="#e3eee7" if ST["vista"] == k else PANEL,
-                                 color="#216b4d", shape=ft.RoundedRectangleBorder(radius=8)))
+            style=ft.ButtonStyle(bgcolor=NAV_ACTIVO if ST["vista"] == k else PANEL,
+                                 color=NAV_TEXTO, shape=ft.RoundedRectangleBorder(radius=8)))
                       for k, n, icon in (("hoy", "Hoy", ft.Icons.TODAY),
                                          ("cal", "Calendario", ft.Icons.CALENDAR_MONTH),
                                          ("ed", "Editar", ft.Icons.TUNE),
                                          ("chat", "Asistente", ft.Icons.AUTO_AWESOME),
-                                         ("ajustes", "Ajustes", ft.Icons.SETTINGS))],
+                                         ("ajustes", "Ajustes", ft.Icons.SETTINGS))] + [boton_tema()],
                      wrap=True, spacing=6, run_spacing=6)
         global_data = nivel_global()
         header = ft.Row([
@@ -527,7 +571,7 @@ def main(page: ft.Page):
             ft.Column([
                 T("Vida RPG", 24, weight=NEG, color=TEXTO),
                 T(f"Nivel {global_data['nivel']} · {global_data['xp_nivel']}/{global_data['xp_siguiente']} XP", 12,
-                  color="#66756b"),
+                                    color=SECUNDARIO),
             ], spacing=0),
         ], vertical_alignment=ft.CrossAxisAlignment.CENTER)
         controls: list[ft.Control] = [header, nav, *VISTAS[ST["vista"]]()]
@@ -716,7 +760,7 @@ def main(page: ft.Page):
              B("Deshacer última acción", deshacer, disabled=not D["log"], icon=ft.Icons.UNDO),
                  ft.Row(ruedas, wrap=True, alignment=ft.MainAxisAlignment.CENTER, spacing=10, run_spacing=10),
              ft.Row([T("Misiones de hoy", 20, weight=NEG, expand=True),
-                 T("Toca una rueda para registrar actividad", 11, color="#66756b")],
+                 T("Toca una rueda para registrar actividad", 11, color=SECUNDARIO)],
                 wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN)] + filas
                 + ([B(f"Restaurar {nq} misión(es) quitada(s)", restaurar)] if nq else [])
                 + [B("Regenerar misiones", regenerar)])
@@ -754,7 +798,7 @@ def main(page: ft.Page):
                 x = xp_d.get(f, 0)
                 cs.append(ft.Container(
                     width=42, height=50, border_radius=8,
-                    bgcolor="#3a3470" if f == ST["dia"] else "#2f5d46" if x else PANEL,
+                    bgcolor=DIA_SELECCIONADO if f == ST["dia"] else DIA_CON_XP if x else PANEL,
                     on_click=lambda _event, f=f: elegir(f),
                     content=ft.Column([T(str(d), 12), T(f"+{x}" if x else "", 10)], spacing=0,
                                       alignment=ft.MainAxisAlignment.CENTER,
