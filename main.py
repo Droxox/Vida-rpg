@@ -124,7 +124,7 @@ def cargar():
 
 
 D = cargar()
-AUDIO_PLAYER = None
+AUDIO_PLAYERS = {}
 NOTIFICATIONS = None
 CURRENT_PAGE = None
 
@@ -201,11 +201,12 @@ def generar_sonido(tipo="click"):
         "reset": "reset.wav",
         "prueba": "prueba.wav",
     }.get(tipo, "click.wav")
-    if AUDIO_PLAYER is not None:
-        AUDIO_PLAYER.src = f"assets/{archivo}"
-        AUDIO_PLAYER.volume = float(ajustes.get("sonido_volumen", 0.5))
+    if AUDIO_PLAYERS:
+        player = AUDIO_PLAYERS[archivo]
+        player.volume = float(ajustes.get("sonido_volumen", 0.5))
+        player.update()
         if CURRENT_PAGE is not None:
-            CURRENT_PAGE.run_task(AUDIO_PLAYER.play)
+            CURRENT_PAGE.run_task(player.play)
         return
     ruta = str(Path("assets") / archivo)
     try:
@@ -412,16 +413,19 @@ def main(page: ft.Page):
     D["ajustes_app"].setdefault("tema", "light")
     aplicar_tema(page)
     page.padding = 12
-    global AUDIO_PLAYER, NOTIFICATIONS, CURRENT_PAGE
+    global NOTIFICATIONS, CURRENT_PAGE
     CURRENT_PAGE = page
     if page.platform in (ft.PagePlatform.ANDROID, ft.PagePlatform.ANDROID_TV):
         try:
             import flet_audio as fta
-            AUDIO_PLAYER = fta.Audio(src="assets/click.wav", autoplay=False,
-                                     volume=float(D["ajustes_app"].get("sonido_volumen", 0.5)))
-            page.services.append(AUDIO_PLAYER)
+            AUDIO_PLAYERS.clear()
+            for nombre in ("click", "registrar", "guardar", "reset", "prueba"):
+                player = fta.Audio(src=f"{nombre}.wav", release_mode=fta.ReleaseMode.STOP,
+                                   volume=float(D["ajustes_app"].get("sonido_volumen", 0.5)))
+                AUDIO_PLAYERS[f"{nombre}.wav"] = player
+                page.services.append(player)
         except ImportError:
-            AUDIO_PLAYER = None
+            pass
     try:
         import flet_notifications as ftn
         NOTIFICATIONS = ftn.Notifications()
@@ -759,7 +763,7 @@ def main(page: ft.Page):
                  ft.ProgressBar(value=hechas / len(ms) if ms else 0, color="#4ade80"),
              B("Deshacer última acción", deshacer, disabled=not D["log"], icon=ft.Icons.UNDO),
                  ft.Row(ruedas, wrap=True, alignment=ft.MainAxisAlignment.CENTER, spacing=10, run_spacing=10),
-             ft.Row([T("Misiones de hoy", 20, weight=NEG, expand=True),
+             ft.Row([T("Misiones de hoy", 20, weight=NEG),
                  T("Toca una rueda para registrar actividad", 11, color=SECUNDARIO)],
                 wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN)] + filas
                 + ([B(f"Restaurar {nq} misión(es) quitada(s)", restaurar)] if nq else [])
